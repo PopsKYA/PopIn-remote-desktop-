@@ -13,6 +13,11 @@ Click a file to download it, then double-click it on that PC.
 
 Both installers let you choose the folder. New here? Start with the [picture guide](guide/PopIn%20Guide.pdf).
 
+## Phones
+
+- **iPhone or iPad:** there is no app yet. PopIn works in Safari. See the [iPhone picture guide](ios/PopIn%20iPhone%20Guide.pdf) or the [iPhone read-me](ios/README.md).
+- **Android:** the PopIn app is in the `android` folder. `powershell -ExecutionPolicy Bypass -File android\build.ps1` builds `installers\PopIn.apk`. It needs a JDK and Google's Android build tools, unpacked in the folder the script names. Without the app, open your address in Chrome and add it to the Home screen.
+
 ## Install
 
 1. **Admin PC:** run `Admin\PopIn Admin Setup.exe`. Your browser opens; create your admin login with an authenticator app. Leave the online address box ticked if you want your phone and other houses too. Afterwards, open **PopIn** from the desktop or the icon by the clock: it shows whether the server is on.
