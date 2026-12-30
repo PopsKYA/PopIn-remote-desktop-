@@ -1,0 +1,24 @@
+# Render hosting for the My PCs server. Nothing is created until this is applied in Render.
+services:
+  - type: web
+    name: my-pcs
+    runtime: node
+    plan: 0.5c-512mb        # $7 a month when checked on 29 December 2026
+    region: oregon          # or ohio, virginia, frankfurt, singapore
+    rootDir: server
+    buildCommand: npm ci --omit=dev
+    startCommand: node src/main.js
+    healthCheckPath: /
+    autoDeployTrigger: "off" # updates only when you choose
+    disk:
+      name: my-pcs-data     # logins, PC list and keys; $0.25 a month
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: DATA_DIR
+        value: /var/data
+      # Not documented by Render; check after launch. Only affects per-visitor guess limits.
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
