@@ -128,21 +128,29 @@ sealed class Tray : ApplicationContext {
     readonly TrayIcon icon; readonly PcWindow window = new PcWindow(); readonly Banner banner = new Banner(); readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 500 };
     PcStatus got; bool known; int missed; volatile bool over;
     public Tray() {
-        // No Exit here: whoever uses this PC must always be able to see that it can be controlled.
-        var menu = new ContextMenuStrip(); menu.Items.Add("Open", null, (s, e) => window.Open()); icon = new TrayIcon(window.Open, menu); icon.Show(Light.Off, "PopIn: checking..."); window.Show(new PcStatus());
+        // Exit stops the service too, and that closes this icon. So the icon is never gone while this PC can still be controlled.
+        var menu = new ContextMenuStrip(); menu.Items.Add("Open", null, (s, e) => window.Open()); menu.Items.Add(new ToolStripSeparator()); menu.Items.Add("Exit (turns PopIn off)", null, (s, e) => Exit()); icon = new TrayIcon(window.Open, menu); icon.Show(Light.Off, "PopIn User: checking..."); window.Show(new PcStatus());
         // Read on its own thread, because another program can make the file wait for ever.
         new Thread(() => { while (!over) { var s = PcStatus.Read(); if (s != null) Interlocked.Exchange(ref got, s); Thread.Sleep(400); } }) { IsBackground = true }.Start();
         timer.Tick += (s, e) => Update(); timer.Start();
+    }
+    public static Func<ProcessStartInfo, Process> Run = Process.Start; // Tests replace it.
+    static void Exit() {
+        var t = new Thread(() => {
+            try { using (var p = Run(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "sc.exe"), "stop " + Service.Id) { Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden })) { p.WaitForExit(); if (p.ExitCode == 0) Thread.Sleep(20000); } } // the service closes this program long before that
+            catch (System.ComponentModel.Win32Exception x) { if (x.NativeErrorCode == 1223) return; } // the person chose No
+            MessageBox.Show("PopIn could not be turned off, so it is still running. Restart this PC and try again.", "PopIn User", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }) { IsBackground = true }; t.SetApartmentState(ApartmentState.STA); t.Start();
     }
     void Update() {
         var s = Interlocked.Exchange(ref got, null);
         if (s == null) {
             // Unreadable for about 2 seconds: say so rather than hide a session. The first read may take longer while Windows is starting.
             if (++missed < (known ? 4 : 20)) return;
-            window.Show(new PcStatus { State = "unknown" }); icon.Show(Light.Bad, "PopIn: a remote session may be active"); banner.Announce("Remote session may be active"); return;
+            window.Show(new PcStatus { State = "unknown" }); icon.Show(Light.Bad, "PopIn User: a remote session may be active"); banner.Announce("Remote session may be active"); return;
         }
         known = true; missed = 0; window.Show(s);
-        icon.Show(s.Connected ? Light.On : s.State == "refused" ? Light.Bad : Light.Off, s.Active ? "PopIn: remote session active" : s.Connected ? "PopIn: this PC can be reached remotely" : "PopIn: not connected to the server");
+        icon.Show(s.Connected ? Light.On : s.State == "refused" ? Light.Bad : Light.Off, s.Active ? "PopIn User: remote session active" : s.Connected ? "PopIn User: this PC can be reached remotely" : "PopIn User: not connected to the server");
         if (s.Active) banner.Announce("Remote session active: " + s.Admin); else banner.Hide();
     }
     protected override void Dispose(bool d) { if (d) { over = true; timer.Dispose(); icon.Dispose(); window.Dispose(); banner.Dispose(); } base.Dispose(d); }

@@ -92,12 +92,12 @@ export class RemoteView {
   expectAnswer() { this.answered(); this.silence = setTimeout(() => this.ch.io.fail(`${this.session.name} did not answer. Try again in a minute.`), this.patience); }
   answered() { clearTimeout(this.silence); }
   header(...more) { return this.el('header', {}, this.el('h1', {}, this.session.name), ...more, this.el('button', { onclick: this.leave }, 'Disconnect')); }
-  close() { this.gone.abort(); this.answered(); document.body.classList.remove('live', 'phone'); if (document.fullscreenElement) document.exitFullscreen(); this.dialog?.close(); }
+  close() { this.gone.abort(); this.answered(); document.body.classList.remove('live', 'phone'); if (document.fullscreenElement) document.exitFullscreen(); this.dialog?.close(); this.show(this.el('p', { className: 'dim' }, 'Disconnected.')); } // the buttons go at once, even if the next page is slow to load
   onSignal(d) { this.answered(); this.ch.reply(d).then(() => this.askPassword()).catch(e => this.ch.io.fail(e.message)); }
   onBinary(b) { this.answered(); this.used = (this.used ?? 0) + b.byteLength; this.ch.receive(b, m => this.handle(m)); }
 
   askPassword() {
-    const { el } = this;
+    if (this.gone.signal.aborted) return; const { el } = this;
     this.err = el('p', { className: 'error', role: 'alert' }); this.go = el('button', { className: 'primary' }, 'Open this PC');
     const input = el('input', { type: 'password', name: 'pc-access', autocomplete: 'off', required: true });
     this.show(this.header(), el('form', { className: 'card', onsubmit: e => { e.preventDefault(); this.err.textContent = ''; this.go.disabled = true; this.ch.signIn(input.value).then(() => { if (this.go.disabled && !this.canvas) this.expectAnswer(); }); input.value = ''; } },
@@ -106,6 +106,7 @@ export class RemoteView {
   }
 
   async handle(m) {
+    if (this.gone.signal.aborted) return; // a message that was still being unlocked when the session ended
     if (m[0] === 1) return this.frame(m);
     if (m[0] === 3) return this.filePiece(m);
     const d = JSON.parse(dec.decode(m.subarray(1)));

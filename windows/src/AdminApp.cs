@@ -17,7 +17,6 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
-[assembly: AssemblyVersion("1.0.0.0")]
 [assembly: AssemblyProduct("PopIn")]
 [assembly: AssemblyTitle("PopIn")]
 
@@ -41,7 +40,7 @@ sealed class Facts {
 /// <summary>Everything the window and the tray icon say, worked out from what was found.</summary>
 sealed class View {
     public Light Light; public string Title, Detail, Online = "", Address = "", Pcs = "", Using = "", Waiting = "", Access; public bool CanStart, CanOpen;
-    public string Tip { get { return Title + (Waiting != "" ? ". A new device is waiting" : Pcs != "" && Light == Light.On ? ". " + Pcs : ""); } }
+    public string Tip { get { return (Title.StartsWith("PopIn ") ? "PopIn Admin" + Title.Substring(5) : "PopIn Admin: " + Title) + (Waiting != "" ? ". A new device is waiting" : Pcs != "" && Light == Light.On ? ". " + Pcs : ""); } }
     public bool Same(View v) { return v != null && Light == v.Light && CanStart == v.CanStart && CanOpen == v.CanOpen && new[] { Title, Detail, Online, Address, Pcs, Using, Waiting, Access }.SequenceEqual(new[] { v.Title, v.Detail, v.Online, v.Address, v.Pcs, v.Using, v.Waiting, v.Access }); }
 
     /// <summary>service is null when it is not installed; quiet is how many seconds the server has not answered (0 when it does); reached is null until the address was tried; old is set when a running server has written no status for a while.</summary>
@@ -104,7 +103,8 @@ sealed class AdminWindow : StatusWindow {
 sealed class AdminApp : ApplicationContext {
     // Where to look. Tests point these somewhere harmless.
     public static string Service = "MyPCsAdmin", Data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "My PCs Admin"), Page = "http://localhost:8420", Name = "MyPCsApp", ToolName = "MyPCsOnlineAccess",
-        Tool = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "PopIn Online Access.exe");
+        Tool = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "PopIn Online Access.exe"),
+        Tailscale = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Tailscale"), TailscaleService = "Tailscale", TailscaleIcon = "tailscale-ipn";
     public static int Port = 8420; public static Func<ServiceControllerStatus?> ServiceState = AskService; public static Func<ProcessStartInfo, Process> Run = Process.Start;
 
     public readonly AdminWindow Window = new AdminWindow(); readonly TrayIcon tray; readonly AutoResetEvent look = new AutoResetEvent(false), visit = new AutoResetEvent(false); readonly OneCopy one;
@@ -112,24 +112,25 @@ sealed class AdminApp : ApplicationContext {
 
     public AdminApp(OneCopy copy, bool hidden) {
         one = copy; var handle = Window.Handle; // made now, so the other threads can reach the window while it is hidden
-        var menu = new ContextMenuStrip(); menu.Items.Add("Open", null, (s, e) => Open()); menu.Items.Add("Open admin page", null, (s, e) => OpenPage()); menu.Items.Add(new ToolStripSeparator()); menu.Items.Add("Exit (PopIn keeps running)", null, (s, e) => ExitThread()); // only the icon and window go; the server is a Windows service
-        tray = new TrayIcon(Open, menu); tray.Show(Light.Off, "PopIn: checking..."); Window.Show(View.Of(ServiceControllerStatus.StartPending, 0, null, null, false));
+        var menu = new ContextMenuStrip(); menu.Items.Add("Open", null, (s, e) => Open()); menu.Items.Add("Open admin page", null, (s, e) => OpenPage()); menu.Items.Add(new ToolStripSeparator()); menu.Items.Add("Exit (turns PopIn off)", null, (s, e) => Exit());
+        tray = new TrayIcon(Open, menu); tray.Show(Light.Off, "PopIn Admin: checking..."); Window.Show(View.Of(ServiceControllerStatus.StartPending, 0, null, null, false));
         Window.PagePressed += OpenPage; Window.AccessPressed += Access; Window.StartPressed += StartIt; Window.VisibleChanged += (s, e) => { shown = Window.Visible; look.Set(); };
-        one.OnAsked(Window, Open); new Thread(Look) { IsBackground = true }.Start(); new Thread(Visit) { IsBackground = true }.Start();
+        one.OnAsked(Window, Open); new Thread(() => Look(hidden)) { IsBackground = true }.Start(); new Thread(Visit) { IsBackground = true }.Start();
         if (!hidden) Open();
     }
     void Open() { Window.Open(); look.Set(); visit.Set(); }
     void On(Action a) { try { if (!ended) Window.BeginInvoke(a); } catch (InvalidOperationException) { } }
 
     /// <summary>Looks at this PC every 2 seconds while the window is open, and every 5 while it is not.</summary>
-    void Look() {
-        View last = null;
+    void Look(bool hidden) {
+        View last = null; bool up = false;
         while (!ended) {
             var service = ServiceState(); bool ok = service == ServiceControllerStatus.Running && Answers();
             if (ok || service != ServiceControllerStatus.Running) quiet.Reset(); else quiet.Start();
             var f = ok ? Facts.Read(Path.Combine(Data, "status.json")) : null; var old = facts;
             if (ok && facts == null && f == null) silent.Start(); else silent.Reset(); // a current server writes its status as soon as it starts
             if (f != null) { facts = f; if (old == null || old.Address != f.Address) visit.Set(); }
+            if (!ok) up = false; else if (!up && f != null) { up = true; if (f.Address != "") { bool icon = shown || !hidden; new Thread(() => StartTailscale(icon)) { IsBackground = true }.Start(); } } // PopIn just came on
             toolOpen = OneCopy.IsRunning(ToolName);
             var v = View.Of(service, ok || service != ServiceControllerStatus.Running ? 0 : quiet.Elapsed.TotalSeconds + 0.1, facts, facts != null && facts.Address != "" && tried == facts.Address ? answered : (bool?)null, toolOpen, silent.Elapsed.TotalSeconds > 20);
             if (!v.Same(last)) { last = v; On(() => { Window.Show(v); tray.Show(v.Light, v.Tip); }); }
@@ -140,6 +141,19 @@ sealed class AdminApp : ApplicationContext {
     static bool Answers() {
         using (var c = new TcpClient()) try { var t = c.BeginConnect(IPAddress.Loopback, Port, null, null); if (!t.AsyncWaitHandle.WaitOne(1500)) return false; c.EndConnect(t); return true; } catch (SocketException) { return false; }
     }
+
+    /// <summary>Connects Tailscale, which carries the online address. Changes nothing when it is already connected. Its icon is left to Windows at sign-in, which starts it by itself.</summary>
+    void StartTailscale(bool icon) {
+        try {
+            if (icon && Process.GetProcessesByName(TailscaleIcon).Length == 0) using (Run(new ProcessStartInfo(Path.Combine(Tailscale, TailscaleIcon + ".exe")))) { }
+            for (int i = 0; i < 5 && !ended; i++) { // its service may still be starting
+                using (var p = Run(new ProcessStartInfo(Path.Combine(Tailscale, "tailscale.exe"), "up") { UseShellExecute = false, CreateNoWindow = true })) { if (!p.WaitForExit(30000)) { p.Kill(); break; } if (p.ExitCode == 0) break; } // it waits for ever when nobody has signed in to Tailscale
+                Thread.Sleep(3000);
+            }
+        } catch (Exception) { } // the window says so when the online address does not answer
+        try { visit.Set(); } catch (ObjectDisposedException) { }
+    }
+    static bool IsStopped(string service) { try { using (var s = new ServiceController(service)) return s.Status == ServiceControllerStatus.Stopped; } catch (InvalidOperationException) { return false; } }
 
     /// <summary>Opens the online address about once a minute, the way a phone would. One miss is tried again before saying so.</summary>
     void Visit() {
@@ -163,17 +177,24 @@ sealed class AdminApp : ApplicationContext {
         var f = facts; Go(new ProcessStartInfo(Tool, f == null ? "" : f.Address == "" ? "/on" : "/off"), null);
     }
     void StartIt() {
-        Go(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "sc.exe"), "start " + Service) { Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden }, p => p.WaitForExit(30000) && (p.ExitCode == 0 || p.ExitCode == 1056)); // 1056: already running
+        var sc = Path.Combine(Environment.SystemDirectory, "sc.exe"); // both in one go when Tailscale's service is off too, so Windows asks only once
+        bool both = IsStopped(TailscaleService); Go(new ProcessStartInfo(both ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : sc, (both ? "/c " + sc + " start " + TailscaleService + " & " + sc + " " : "") + "start " + Service) { Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden }, p => p.WaitForExit(30000) && (p.ExitCode == 0 || p.ExitCode == 1056)); // 1056: already running
     }
+    /// <summary>Stops the server too, then closes. It stays open when the person says No to Windows, or when the server did not stop.</summary>
+    void Exit() {
+        var now = ServiceState(); if (now == null || now == ServiceControllerStatus.Stopped) { ExitThread(); return; }
+        Go(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "sc.exe"), "stop " + Service) { Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden }, p => p.WaitForExit(30000) && (p.ExitCode == 0 || p.ExitCode == 1062) && Stopped(), "PopIn could not be turned off, so it is still running. Restart this PC and try again.", ExitThread); // 1062: already stopped
+    }
+    static bool Stopped() { for (int i = 0; i < 80; i++) { if (ServiceState() == ServiceControllerStatus.Stopped) return true; Thread.Sleep(250); } return false; }
     /// <summary>Starts a program away from the window's thread, because Windows may stop to ask for permission first.</summary>
-    void Go(ProcessStartInfo i, Func<Process, bool> worked) {
+    void Go(ProcessStartInfo i, Func<Process, bool> worked, string failed = "Windows could not start it. Restart this PC and try again.", Action done = null) {
         i.UseShellExecute = true; if (Window.Visible) { i.ErrorDialogParentHandle = Window.Handle; } Window.Busy(true); Window.Problem("");
         var t = new Thread(() => {
-            string bad = "";
-            try { using (var p = Run(i)) if (worked != null && p != null && !worked(p)) bad = "Windows could not start it. Restart this PC and try again."; }
+            string bad = ""; bool ok = false;
+            try { using (var p = Run(i)) if (worked != null && p != null && !worked(p)) bad = failed; else ok = true; }
             catch (Win32Exception x) { if (x.NativeErrorCode != 1223) bad = x.NativeErrorCode == 2 ? "A PopIn file is missing. Run PopIn Admin Setup again." : x.Message; } // 1223: the person chose No
             catch (Exception x) { bad = x.Message; }
-            On(() => { Window.Busy(false); Window.Problem(bad); }); look.Set();
+            On(() => { Window.Busy(false); Window.Problem(bad); if (done != null) { if (ok) done(); else if (bad != "") Open(); } }); look.Set();
         }) { IsBackground = true }; t.SetApartmentState(ApartmentState.STA); t.Start();
     }
     protected override void Dispose(bool d) { if (d) { ended = true; look.Set(); visit.Set(); one.Dispose(); tray.Dispose(); Window.Dispose(); } base.Dispose(d); }

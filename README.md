@@ -1,5 +1,7 @@
 # PopIn
 
+New here? Start with the [picture guide](guide/PopIn%20Guide.pdf).
+
 ## Install
 
 1. **Admin PC:** run `installers\PopIn Admin Setup.exe`. Your browser opens; create your admin login with an authenticator app. Leave the online address box ticked if you want your phone and other houses too. Afterwards, open **PopIn** from the desktop or the icon by the clock: it shows whether the server is on.
@@ -25,7 +27,7 @@ Run the newer installer over the old one, on the admin PC first. Do not uninstal
 
 ## Uninstall
 
-Remove either one from Windows Settings, Apps. It removes the program from whichever folder you chose. Each uninstaller checks that everything below is gone. If something could not be removed, it says what, and stays in the list so you can run it again.
+Run `installers\PopIn Uninstall.exe`, or remove either one from Windows Settings, Apps. It removes the program from whichever folder you chose. Each uninstaller checks that everything below is gone. If something could not be removed, it says what, and stays in the list so you can run it again.
 
 - **PopIn Admin:** the service, program folder, all logins and logs, firewall rule, shortcuts, tray icon and its entry, starting with Windows, the online address, and its registry entries.
 - **PopIn User:** the service, program folder, settings, tray icon entry, and its registry entries. The Ctrl+Alt+Del setting goes back to what it was. So do the network card's wake settings and Windows Fast Startup, which count after the next restart.

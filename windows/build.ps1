@@ -8,9 +8,11 @@ Add-Type -AssemblyName System.Drawing, System.IO.Compression, System.IO.Compress
 
 $icons = "$here\..\icons" # made by icons\make.ps1
 $tray = 'off', 'bad', 'on-white', 'off-white', 'bad-white' | ForEach-Object { "/resource:$icons\$_.ico,$_.ico" }
+$version = [regex]::Match([IO.File]::ReadAllText("$src\SetupCommon.cs"), 'Version = "([\d.]+)"').Groups[1].Value # every file shows the same version as the installers
+Set-Content "$tmp\version.cs" "[assembly: System.Reflection.AssemblyFileVersion(`"$version`")]"
 function Build-Exe($name, $files, $extra) {
     $refs = 'System.Core.dll,System.Drawing.dll,System.Windows.Forms.dll,System.Web.Extensions.dll,System.Security.dll,System.ServiceProcess.dll,System.Net.Http.dll,System.IO.Compression.dll,System.IO.Compression.FileSystem.dll'
-    & $csc /nologo /warn:4 /optimize+ /platform:x64 /target:winexe "/win32icon:$icons\on.ico" "/out:$name" "/r:$refs" $extra ($files | ForEach-Object { "$src\$_" })
+    & $csc /nologo /warn:4 /optimize+ /platform:x64 /target:winexe "/win32icon:$icons\on.ico" "/out:$name" "/r:$refs" $extra "$tmp\version.cs" ($files | ForEach-Object { "$src\$_" })
     if ($LASTEXITCODE) { throw "Could not build $name" }
 }
 $parts = @(Get-ChildItem "$server\src", "$server\web", "$server\node_modules" -Recurse) + (Get-Item "$server\src", "$server\web", "$server\node_modules", "$server\package.json", (Get-Command node).Source) # folders too: they change when a file is added or taken away
@@ -28,4 +30,5 @@ Build-Exe "$tmp\app.exe" @('StatusUi.cs', 'AdminApp.cs') (@("/win32manifest:$src
 Build-Exe "$tmp\online.exe" @('SetupCommon.cs', 'Tailscale.cs', 'StatusUi.cs', 'OnlineSetup.cs') @("/win32manifest:$src\admin.manifest")
 Build-Exe "$out\PopIn User Setup.exe" @('Common.cs', 'SetupCommon.cs', 'Cleanup.cs', 'InstallFolder.cs', 'Wake.cs', 'UserSetup.cs') @("/win32manifest:$src\admin.manifest", "/resource:$tmp\agent.exe,agent.exe")
 Build-Exe "$out\PopIn Admin Setup.exe" @('SetupCommon.cs', 'Cleanup.cs', 'InstallFolder.cs', 'Tailscale.cs', 'AdminSetup.cs') @("/win32manifest:$src\admin.manifest", "/resource:$tmp\server.zip,server.zip", "/resource:$tmp\host.exe,host.exe", "/resource:$tmp\online.exe,online.exe", "/resource:$tmp\app.exe,app.exe")
+Build-Exe "$out\PopIn Uninstall.exe" @('Uninstall.cs') @("/win32manifest:$src\app.manifest")
 Get-ChildItem $out | Select-Object Name, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 1) } }

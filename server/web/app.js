@@ -157,7 +157,7 @@ async function draw() {
   try {
     const [pcs, data] = await Promise.all([api('GET', '/api/pcs'), me.user.role === 'admin' ? api('GET', '/api/admin') : null]);
     if (turn === drawing && !session) frame(...{ pcs: pcsView, people: peopleView, devices: devicesView, log: logView }[tab](pcs, data));
-  } catch (x) { if (x.status === 401 || x.status === 403) start(); else toast(x.message); }
+  } catch (x) { if (x.status === 401 || x.status === 403) start(); else { toast(x.message); if (!session && !root.querySelector('header')) { clearTimeout(poll); poll = setTimeout(start, 3000); } } } // nothing on the page after a session: keep trying
 }
 const change = (method, path, body) => act(async () => { await api(method, path, body); await draw(); });
 const removeButton = (question, path, label = 'Remove') => el('button', { className: 'danger', onclick: e => { if (confirm(question)) change('DELETE', path)(e); } }, label);

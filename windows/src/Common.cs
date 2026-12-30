@@ -12,7 +12,6 @@ using System.Text;
 using System.Web.Script.Serialization;
 
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
-[assembly: AssemblyVersion("1.0.0.0")]
 [assembly: AssemblyProduct("PopIn")]
 
 static class Json {

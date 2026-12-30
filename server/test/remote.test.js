@@ -59,6 +59,13 @@ test('touching before the first picture does nothing', async t => {
   let started = 0; const v = Object.assign(Object.create(RemoteView.prototype), { canvas: { width: 8, height: 8 }, ctx: {}, ch: { say() {} }, listen() { started++; } });
   await v.frame(picture(8, 8)); await v.frame(picture(8, 8)); assert.equal(started, 1, 'listening starts with the first picture, once');
 });
+test('the buttons go when a session ends, and a late message cannot bring them back', async t => {
+  globalThis.document = Object.assign(new EventTarget(), { body: { classList: { remove() {} } } }); const shown = []; let opened = 0;
+  const v = Object.assign(Object.create(RemoteView.prototype), { gone: new AbortController(), el: (tag, props, text) => text, show: x => shown.push(x), open() { opened++; } }), ok = new TextEncoder().encode('\x02{"t":"ok","monitors":1}');
+  await v.handle(ok); assert.equal(opened, 1, 'opens while connected');
+  v.close(); assert.deepEqual(shown, ['Disconnected.'], 'the page is replaced at once');
+  await v.handle(ok); v.askPassword(); assert.equal(opened, 1); assert.equal(shown.length, 1);
+});
 test('typing sends whole characters', () => {
   assert.deepEqual(typed('  hi👍', '  hi'), { back: 1, text: '' });
   assert.deepEqual(typed('  👨‍👩‍👧', '  '), { back: 1, text: '' });
