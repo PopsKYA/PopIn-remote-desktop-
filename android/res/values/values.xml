@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="icon_back">#1C1917</color>
+    <color name="back">#0F1C19</color>
+    <style name="PopIn" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/back</item>
+        <item name="android:colorAccent">#F2B84B</item>
+    </style>
+</resources>

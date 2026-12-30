@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.popskya.popin">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- To stay connected while another app is in front. Android asks for the third one before it allows the second. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- So a file keeps moving while the screen is off. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <application android:label="PopIn" android:icon="@mipmap/icon" android:theme="@style/PopIn" android:allowBackup="false" android:dataExtractionRules="@xml/no_copies" android:usesCleartextTraffic="false" android:enableOnBackInvokedCallback="true">
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <service android:name=".StayOn" android:exported="false" android:foregroundServiceType="connectedDevice" android:stopWithTask="true" />
+    </application>
+</manifest>
