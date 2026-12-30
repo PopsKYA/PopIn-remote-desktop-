@@ -297,6 +297,15 @@ static class Tests {
             }
         }
     }
+    static void Settings() {
+        Directory.CreateDirectory(UserData); Login("a").Save(); var file = Path.Combine(Config.Dir, "config.dat"); int missing = 0; bool over = false;
+        var watch = new Thread(() => { while (!Volatile.Read(ref over)) if (!File.Exists(file)) missing++; }) { IsBackground = true }; watch.Start();
+        for (int i = 0; i < 300; i++) Login("k" + i).Save(); Volatile.Write(ref over, true); watch.Join();
+        Is("the settings are never gone while they are being saved", missing == 0, "missing " + missing + " times"); Is("the last ones count", Key_() == "k299");
+        string m; using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read)) m = Fails(() => Login("b").Save()); Is("another program holding the file: it says so and the old settings stay", m != "" && Key_() == "k299", m);
+        Login("b").Save(); Is("and it works again afterwards", Key_() == "b" && Directory.GetFiles(Config.Dir).Length == 1);
+        foreach (var n in new[] { "plain.txt=plain.txt", "say \"hi\".txt=say _hi_.txt", "a|b<c>.txt=a_b_c_.txt", "What? 1:2.txt=What_ 1_2.txt", @"..\..\Windows\x.dll=x.dll", "/etc/a.txt=a.txt", "C:evil.txt=C_evil.txt", " .. =", @"folder\=" }) { var p = n.Split('='); string got; try { got = Files.Clean(p[0]); } catch (Exception e) { got = "refused: " + e.Message; } Is("an upload called [" + p[0] + "] is saved as [" + p[1] + "]", got == p[1], got); }
+    }
     static IEnumerable<Control> Every(Control c) { return new[] { c }.Concat(c.Controls.Cast<Control>().SelectMany(Every)); }
 
     [STAThread] static int Main(string[] args) {

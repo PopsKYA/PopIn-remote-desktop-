@@ -72,8 +72,10 @@ sealed class Files : IDisposable {
         })) { IsBackground = true }.Start();
     }
 
+    /// <summary>The name to save an upload under: the last part only, with anything Windows does not allow made into _.</summary>
+    public static string Clean(string name) { return new string(name.Substring(name.LastIndexOfAny(new[] { '/', '\\' }) + 1).Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c).ToArray()).Trim(' ', '.'); }
     void StartUpload(int id, string name, long size) {
-        name = new string(Path.GetFileName(name.Replace('/', '\\').Replace(":", "_")).Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c).ToArray()).Trim(' ', '.');
+        name = Clean(name);
         if (name == "" || size < 0) throw new IOException("That file name cannot be used.");
         var u = AsUser(downloads => {
             for (int i = 0; i < 1000; i++) {

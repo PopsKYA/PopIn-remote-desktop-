@@ -1,6 +1,7 @@
-import { RemoteView } from './remote.js';
+import { IDLE_MS, RemoteView, appFile } from './remote.js';
 
 const root = document.getElementById('app'), toastBox = document.getElementById('toast');
+let resume = null, trying = 0; // what is needed to get back to a PC after the connection dropped
 let me = null, socket = null, tab = 'pcs', session = null, view = null, retry = 0, poll = 0, toastTimer = 0;
 
 /** Builds an element. Text is always added as text, never as HTML. */
@@ -57,7 +58,7 @@ async function deviceProof() {
 function deviceName() {
   const u = navigator.userAgent;
   const os = /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Android/.test(u) ? 'Android' : /Windows/.test(u) ? 'Windows PC' : /Mac/.test(u) ? 'Mac' : 'Device';
-  const br = /Edg/.test(u) ? 'Edge' : /Firefox|FxiOS/.test(u) ? 'Firefox' : /Chrome|CriOS/.test(u) ? 'Chrome' : /Safari/.test(u) ? 'Safari' : 'browser';
+  const br = /PopInApp/.test(u) ? 'PopIn app' : /Edg/.test(u) ? 'Edge' : /Firefox|FxiOS/.test(u) ? 'Firefox' : /Chrome|CriOS/.test(u) ? 'Chrome' : /Safari/.test(u) ? 'Safari' : 'browser';
   return `${os}, ${br}`;
 }
 
@@ -117,20 +118,47 @@ function connectSocket() {
   ws.onmessage = e => {
     if (typeof e.data !== 'string') { view?.onBinary(e.data); return; }
     const m = JSON.parse(e.data);
-    if (m.type === 'ready') retry = 0;
+    if (m.type === 'ready') { retry = 0; if (resume && !session) goBack(); }
     if (m.type === 'pcs-changed' && !session && tab === 'pcs') refreshPcs();
-    if (m.type === 'error') toast(m.message);
+    if (m.type === 'error') { if (resume && !session) goBack(4000); else toast(m.message); }
     if (m.type === 'session') openSession(m);
     if (m.type === 'signal' && session?.sessionId === m.sessionId) view?.onSignal(m.data);
-    if (m.type === 'end' && session?.sessionId === m.sessionId) { endView(); if (m.reason) toast(m.reason); draw(); }
+    if (m.type === 'end' && session?.sessionId === m.sessionId) { if (endView(m.again)) goBack(2000); else { if (m.reason) toast(m.reason); draw(); } }
   };
-  ws.onclose = () => { if (socket !== ws) return; socket = null; if (session) { endView(); show(el('header', {}, el('h1', {}, 'Connection lost')), el('p', { className: 'dim' }, 'Reconnecting. This page continues by itself.')); } clearTimeout(poll); poll = setTimeout(start, Math.min(15000, 1000 * 2 ** retry++)); };
+  ws.onclose = () => { if (socket !== ws) return; socket = null; if (session && !endView(true)) show(el('header', {}, el('h1', {}, 'Connection lost')), el('p', { className: 'dim' }, 'Reconnecting. This page continues by itself.')); clearTimeout(poll); poll = setTimeout(start, Math.min(15000, 1000 * 2 ** retry++)); };
 }
-function endView() { view?.close(); view = session = null; }
+/** In the Android app, keeps what is needed to get back to the PC until it is ended or 20 minutes pass, because a phone may close this page, or the whole app, while another app is in front. The key in it cannot be read out. */
+function remember() {
+  if (!globalThis.PopInApp) return; const r = view && session ? { ...view.carryOn(), pcId: session.pcId, name: session.name } : resume;
+  const row = r?.key && { salt: r.salt, key: r.key, used: r.used, pcId: r.pcId, name: r.name, gets: r.gets ?? [], files: (r.files ?? []).filter(f => f.key).map(({ key, name, size }) => ({ key, name, size })), lost: [...r.lost ?? [], ...(r.files ?? []).filter(f => !f.key).map(f => f.name)] }; // a chosen file cannot be kept, only how the app finds it again, or else its name
+  idb('readwrite', s => (row ? s.put(row, 'resume') : s.delete('resume'))).catch(() => {}); // not kept: then it asks for the password, as before
+}
+setInterval(() => { if (session) remember(); }, 10_000);
+/** Ends what is on the screen. again: it was not meant to end, so try to get back. True when that is possible. */
+function endView(again = false) {
+  const was = again ? (view ? view.carryOn() : resume) : null; resume = was && session ? { ...was, pcId: session.pcId, name: session.name } : was;
+  view?.close(!!resume); view = session = null; clearTimeout(trying); if (resume) waitScreen(); else globalThis.PopInApp?.live(false); remember(); return !!resume;
+}
+const stopTrying = message => { endView(); if (message) toast(message); if (socket) draw(); else start(); };
+const tooLate = () => Date.now() > resume.used + IDLE_MS && (stopTrying(idleNote(resume.name)), true), idleNote = name => `Disconnected from ${name} after 20 minutes without use.`;
+function waitScreen() {
+  show(el('header', {}, el('h1', {}, resume.name), el('button', { onclick: () => stopTrying() }, 'Disconnect')), el('p', { className: 'dim', role: 'status' }, `The connection dropped. Getting back to ${resume.name}. You do not have to do anything.`));
+}
+/** Asks for the same PC again, until it answers, the person gives up, or nothing has happened for 20 minutes. */
+function goBack(after = 0) {
+  clearTimeout(trying); trying = setTimeout(() => {
+    if (!resume || session || tooLate()) return;
+    if (socket?.readyState === 1) tell({ type: 'connect', pcId: resume.pcId });
+  }, after);
+}
+document.addEventListener('popin-leave', () => { if (resume && !session) stopTrying(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) remember(); if (!document.hidden && me && !socket) start(); }); // no need to wait for the next try
 async function openSession(m) {
-  endView(); toastBox.textContent = ''; session = m;
+  const from = resume?.pcId === m.pcId ? resume : null; view?.close(!!from); view = null; if (!from) resume = null; clearTimeout(trying); toastBox.textContent = ''; session = m;
   const leave = () => { tell({ type: 'end', sessionId: m.sessionId }); if (session === m) { endView(); draw(); } };
-  try { const k = await deviceKeys(); if (session === m) view = new RemoteView({ session: m, socket, deviceKey: k.privateKey, el, show, toast, leave }); } catch (x) { toast(x.message); leave(); }
+  const again = () => { tell({ type: 'end', sessionId: m.sessionId }); if (session === m && endView(true)) goBack(4000); };
+  const late = files => { const to = view?.resume ?? resume; if (view?.known) view.carry(files, []); else if (to) to.files = [...to.files, ...files]; else toast('That PC is not connected any more.'); };
+  try { const k = await deviceKeys(); if (session === m) view = new RemoteView({ session: m, socket, deviceKey: k.privateKey, el, show, toast, leave, resume: from, retry: again, late }); } catch (x) { toast(x.message); leave(); }
 }
 const tell = m => { if (socket?.readyState === 1) socket.send(JSON.stringify(m)); else toast('Reconnecting to the server. Try again in a moment.'); };
 
@@ -139,9 +167,10 @@ async function start() {
   try { me = await api('GET', '/api/me'); }
   catch (x) {
     if (x.status === 401) { const s = socket; socket = null; s?.close(); endView(); me = null; tab = 'pcs'; return signIn(); }
-    toast(x.message); poll = setTimeout(start, 5000); return;
+    if (resume && tooLate()) return;
+    if (!resume) toast(x.message); poll = setTimeout(start, resume ? 2000 : 5000); return;
   }
-  if (!me.device.approved) return waiting();
+  if (!me.device.approved) { endView(); return waiting(); }
   connectSocket(); await draw();
 }
 
@@ -152,11 +181,11 @@ function frame(...content) {
 }
 let drawing = 0;
 async function draw() {
-  if (session) return;
+  if (session || resume) return;
   const turn = ++drawing;
   try {
     const [pcs, data] = await Promise.all([api('GET', '/api/pcs'), me.user.role === 'admin' ? api('GET', '/api/admin') : null]);
-    if (turn === drawing && !session) frame(...{ pcs: pcsView, people: peopleView, devices: devicesView, log: logView }[tab](pcs, data));
+    if (turn === drawing && !session && !resume) frame(...{ pcs: pcsView, people: peopleView, devices: devicesView, log: logView }[tab](pcs, data));
   } catch (x) { if (x.status === 401 || x.status === 403) start(); else { toast(x.message); if (!session && !root.querySelector('header')) { clearTimeout(poll); poll = setTimeout(start, 3000); } } } // nothing on the page after a session: keep trying
 }
 const change = (method, path, body) => act(async () => { await api(method, path, body); await draw(); });
@@ -250,4 +279,7 @@ const given = /^#setup=([A-Z2-7-]+)$/.exec(location.hash)?.[1];
 if (given) {
   history.replaceState(null, '', '/');
   api('POST', '/api/enroll/start', { invite: given }).then(s => finishSetup(given, s), x => { toast(x.message); start(); });
-} else start();
+} else {
+  if (globalThis.PopInApp) resume = await idb('readonly', s => s.get('resume')).catch(() => null) ?? null;
+  if (resume) { resume.files = resume.files.map(appFile); if (!tooLate()) { waitScreen(); start(); } } else { globalThis.PopInApp?.live(false); start(); }
+}

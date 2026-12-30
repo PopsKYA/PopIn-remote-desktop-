@@ -142,6 +142,25 @@ test('a user PC joins with the login the admin made, and the admin sees it', asy
   const list = (await x.api('GET', '/api/pcs', null, x.admin.cookie)).body;
   assert.deepEqual(list.map(p => [p.name, p.username, p.house, p.online]), [['Desk', 'sam', 'Lake', false]]);
 });
+test('signing a PC in again finds it by its key, so a rename never adds a second one', async t => {
+  const x = await setup(t), first = newKey(), names = async () => (await x.api('GET', '/api/pcs', null, x.admin.cookie)).body.map(p => p.name);
+  await x.addUser('sam');
+  const { pcId } = (await x.enrollPc('DESKTOP-1', {}, first)).body;
+  await x.api('PATCH', `/api/admin/pcs/${pcId}`, { name: 'Gaming PC', house: 'Lake' }, x.admin.cookie);
+  const second = newKey(), again = (await x.enrollPc('DESKTOP-1', { oldKey: first.pub, keepName: true }, second)).body;
+  assert.deepEqual([again.pcId, again.name], [pcId, 'Gaming PC']); assert.deepEqual(await names(), ['Gaming PC'], 'the admin\'s name stays');
+  const third = newKey(); assert.equal((await x.enrollPc('Den', { oldKey: second.pub }, third)).body.pcId, pcId); assert.deepEqual(await names(), ['Den'], 'a name typed in the installer counts');
+  await x.enrollPc('Laptop'); const taken = await x.enrollPc('laptop', { oldKey: third.pub }); assert.equal(taken.status, 409); assert.deepEqual(await names(), ['Den', 'Laptop']);
+  await x.addUser('kim'); assert.notEqual((await x.enrollPc('Den', { username: 'kim', oldKey: third.pub })).body.pcId, pcId, 'only with the same login');
+  assert.equal((await x.enrollPc('Odd', { oldKey: { a: 1 } })).status, 200);
+});
+test('a second PC with the same name cannot push out one that is on', async t => {
+  const x = await setup(t), a = await x.addPc('Laptop'), on = await x.pcOnline(a);
+  const b = await x.enrollPc('LAPTOP'); assert.equal(b.status, 409); assert.match(b.body.error, /already .*Laptop/i);
+  assert.equal((await x.api('GET', '/api/pcs', null, x.admin.cookie)).body[0].online, true);
+  on.ws.close(); await on.closed; await new Promise(r => setTimeout(r, 50));
+  assert.equal((await x.enrollPc('Laptop')).body.pcId, a.pcId, 'installing again on the same PC still finds it');
+});
 test('changing a user password stops the old one', async t => {
   const x = await setup(t);
   await x.addUser('sam');
@@ -211,6 +230,11 @@ test('online, each visitor has their own guess limit', async t => {
   for (let i = 0; i < 20; i++) assert.equal((await guess('203.0.113.1')).status, 400);
   assert.equal((await guess('203.0.113.1')).status, 429);
   assert.equal((await guess('203.0.113.2')).status, 400);
+});
+test('one visitor cannot use up the numbers everyone needs to sign in', async t => {
+  const x = await setup(t, { ipHeader: 'cf-connecting-ip' }), ask = async ip => (await x.api('POST', '/api/challenge', {}, null, { 'cf-connecting-ip': ip })).status, got = [];
+  for (let i = 0; i < 250; i++) got.push(await ask('203.0.113.1'));
+  assert.equal(got.at(-1), 429); assert.ok(got.filter(s => s === 200).length >= 100, 'plenty for real use'); assert.equal(await ask('203.0.113.2'), 200);
 });
 test('an admin can add an online address, and only that one is accepted', async t => {
   const x = await setup(t), out = 'https://home.example.ts.net';

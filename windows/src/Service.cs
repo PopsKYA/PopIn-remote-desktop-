@@ -28,7 +28,7 @@ sealed class Service : ServiceBase {
             Keep(ref helper, ref helperSession, s, "--helper", true, ref helperSaid); Keep(ref tray, ref traySession, s, "--tray", false, ref traySaid);
         } while (!stop.WaitOne(1000));
     }
-    /// <summary>Starts it again if it stopped. Each on its own, so one that will not start never holds up the other. A session does not depend on the tray: the helper shows its own banner.</summary>
+    /// <summary>Starts it again if it stopped. Each on its own, so one that will not start never holds up the other.</summary>
     static void Keep(ref Process p, ref uint at, uint s, string arg, bool asSystem, ref string said) {
         try { if (Gone(p) || at != s) { Kill(ref p); p = Start(arg, s, asSystem); at = s; if (p != null) said = null; } }
         catch (Exception e) { if (said != e.Message) Log("Could not start " + arg + ": " + e.Message); said = e.Message; }
@@ -123,9 +123,9 @@ sealed class PcWindow : StatusWindow {
     }
 }
 
-/// <summary>The always-visible part: a tray icon, and a banner while an admin is connected.</summary>
+/// <summary>The always-visible part: a tray icon. It also says when an admin is connected, and who.</summary>
 sealed class Tray : ApplicationContext {
-    readonly TrayIcon icon; readonly PcWindow window = new PcWindow(); readonly Banner banner = new Banner(); readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 500 };
+    readonly TrayIcon icon; readonly PcWindow window = new PcWindow(); readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 500 };
     PcStatus got; bool known; int missed; volatile bool over;
     public Tray() {
         // Exit stops the service too, and that closes this icon. So the icon is never gone while this PC can still be controlled.
@@ -147,44 +147,12 @@ sealed class Tray : ApplicationContext {
         if (s == null) {
             // Unreadable for about 2 seconds: say so rather than hide a session. The first read may take longer while Windows is starting.
             if (++missed < (known ? 4 : 20)) return;
-            window.Show(new PcStatus { State = "unknown" }); icon.Show(Light.Bad, "PopIn User: a remote session may be active"); banner.Announce("Remote session may be active"); return;
+            window.Show(new PcStatus { State = "unknown" }); icon.Show(Light.Bad, "PopIn User: a remote session may be active"); return;
         }
         known = true; missed = 0; window.Show(s);
-        icon.Show(s.Connected ? Light.On : s.State == "refused" ? Light.Bad : Light.Off, s.Active ? "PopIn User: remote session active" : s.Connected ? "PopIn User: this PC can be reached remotely" : "PopIn User: not connected to the server");
-        if (s.Active) banner.Announce("Remote session active: " + s.Admin); else banner.Hide();
+        icon.Show(s.Connected ? Light.On : s.State == "refused" ? Light.Bad : Light.Off, s.Active ? "PopIn User: " + (s.Admin == "" ? "an admin" : s.Admin) + " is connected" : s.Connected ? "PopIn User: this PC can be reached remotely" : "PopIn User: not connected to the server");
     }
-    protected override void Dispose(bool d) { if (d) { over = true; timer.Dispose(); icon.Dispose(); window.Dispose(); banner.Dispose(); } base.Dispose(d); }
-}
-
-sealed class Banner : Form {
-    readonly Label text = new Label { AutoSize = true, ForeColor = Color.FromArgb(34, 23, 3), Font = Ui.Font(10, true), Padding = new Padding(Ui.Px(12), Ui.Px(6), Ui.Px(12), Ui.Px(6)) };
-    public Banner() { FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true; StartPosition = FormStartPosition.Manual; BackColor = Color.FromArgb(242, 184, 75); AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink; Controls.Add(text); }
-    protected override bool ShowWithoutActivation { get { return true; } }
-    // Never takes focus or clicks, so it does not get in the way of whoever is using the PC.
-    protected override CreateParams CreateParams { get { var c = base.CreateParams; c.ExStyle |= 0x08000000 | 0x80 | 0x20 | 0x80000; return c; } }
-    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); SetLayeredWindowAttributes(Handle, 0, 240, 2); }
-    [DllImport("user32")] static extern bool SetLayeredWindowAttributes(IntPtr h, int key, byte alpha, int flags);
-    public void Announce(string s) {
-        if (text.Text != s) text.Text = s; if (!Visible) Show();
-        Location = new Point((Native.GetSystemMetrics(0) - Width) / 2, 0); TopMost = true; // asked afresh: .NET's own list of screens can be out of date here
-    }
-}
-
-/// <summary>The same banner in the same place, shown by the program that does the remote control. That one runs as Windows itself, so nobody using this PC can close or hide it, even by stopping the tray icon.</summary>
-sealed class OwnBanner : IDisposable {
-    readonly object gate = new object(); bool shown; volatile bool over;
-    public OwnBanner(string text) { var t = new Thread(() => { try { Run(text); } catch (Exception e) { Service.Log("The banner could not be shown: " + e.Message); } }) { IsBackground = true, Name = "banner" }; t.SetApartmentState(ApartmentState.STA); t.Start(); }
-    void Run(string text) {
-        using (var b = new Banner()) using (var t = new System.Windows.Forms.Timer { Interval = 500 }) {
-            Action show = () => { if (over) { Application.ExitThread(); return; } b.Announce(text); lock (gate) { shown = b.Visible; Monitor.PulseAll(gate); } };
-            t.Tick += (s, e) => show(); show(); t.Start(); Application.Run();
-        }
-    }
-    /// <summary>Waits until it is on the screen. False if that takes too long.</summary>
-    public bool Up(int wait) { lock (gate) { if (!shown) Monitor.Wait(gate, wait); return shown; } }
-    /// <summary>True if it was seen to be up since the last time this was asked.</summary>
-    public bool Checked() { lock (gate) { var r = shown; shown = false; return r; } }
-    public void Dispose() { over = true; }
+    protected override void Dispose(bool d) { if (d) { over = true; timer.Dispose(); icon.Dispose(); window.Dispose(); } base.Dispose(d); }
 }
 
 static class Program {

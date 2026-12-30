@@ -5,6 +5,9 @@ import { chooseHelpers, helpMessage, macsToWake, placeOf, readReport, sendWake }
 
 const TICKET_MS = 60_000, LOG_MS = 90 * 24 * 3600_000;
 
+/** Why a PC ended a session, in words. It sends only the short name. */
+const WHY = { clock: 'That PC refused, because its clock is wrong. Set the date and time on that PC, then try again.', idle: 'Disconnected after 20 minutes without use.' };
+
 /** What this person may do on a PC, or null for no access. Only admins can see or control PCs. */
 export const permsFor = user => (user.role === 'admin' ? { control: true, clipboard: true, files: true, restart: true } : null);
 
@@ -22,15 +25,16 @@ export function createHub({ db, now, getAuth, atHome = () => true, wakeSend = se
   const pcs = new Map(), controllers = new Set(), live = new Map();
   const send = (ws, m) => ws.readyState === 1 && ws.send(JSON.stringify(m));
 
-  function end(id, reason) {
+  /** again: nobody meant to end it, so the page may try to get back. */
+  function end(id, reason, again = false) {
     const s = live.get(id);
     if (!s) return;
     live.delete(id);
     db.run('UPDATE log SET ended = ? WHERE id = ?', now(), s.logId);
     send(s.pc, { type: 'end', sessionId: id });
-    send(s.ctl.ws, { type: 'end', sessionId: id, reason });
+    send(s.ctl.ws, { type: 'end', sessionId: id, reason, ...(again && { again }) });
   }
-  const endWhere = (test, reason) => { for (const [id, s] of live) if (test(s)) end(id, reason); };
+  const endWhere = (test, reason, again) => { for (const [id, s] of live) if (test(s)) end(id, reason, again); };
   const changed = () => { for (const c of controllers) send(c.ws, { type: 'pcs-changed' }); };
 
   function enforce() {
@@ -118,7 +122,7 @@ export function createHub({ db, now, getAuth, atHome = () => true, wakeSend = se
         id = row.id;
         const old = pcs.get(id);
         pcs.set(id, ws);
-        if (old) { endWhere(s => s.pc === old, 'The PC reconnected.'); old.close(4002); }
+        if (old) { endWhere(s => s.pc === old, 'The PC reconnected.', true); old.close(4002); }
         db.run('UPDATE pcs SET last_seen = ? WHERE id = ?', now(), id);
         send(ws, { type: 'ready', wake: true }); changed();
         return;
@@ -134,12 +138,12 @@ export function createHub({ db, now, getAuth, atHome = () => true, wakeSend = se
       // A house PC may only answer an existing session. There is no message to start one or look anything up.
       const s = live.get(m.sessionId);
       if (m.type === 'signal') { if (s?.pc === ws) send(s.ctl.ws, { type: 'signal', sessionId: m.sessionId, data: m.data }); return; }
-      if (m.type === 'end') { if (s?.pc === ws) end(m.sessionId, 'The PC ended the session.'); return; }
+      if (m.type === 'end') { if (s?.pc === ws) end(m.sessionId, (Object.hasOwn(WHY, m.why) && WHY[m.why]) || 'The PC ended the session.'); return; }
       return false;
     }, () => [...live.values()].find(s => s.pc === ws)?.ctl.ws);
     ws.on('close', () => {
       clearTimeout(timer);
-      endWhere(s => s.pc === ws, 'The PC went offline.');
+      endWhere(s => s.pc === ws, 'The PC went offline.', true);
       if (id !== null && pcs.get(id) === ws) {
         pcs.delete(id);
         db.run('UPDATE pcs SET last_seen = ? WHERE id = ?', now(), id);
@@ -165,7 +169,7 @@ export function createHub({ db, now, getAuth, atHome = () => true, wakeSend = se
     /** Resolves once every connection has finished its own clean-up, so the database can close safely. */
     async close() {
       clearInterval(beat);
-      for (const id of [...live.keys()]) end(id, 'The server is restarting.');
+      for (const id of [...live.keys()]) end(id, 'The server is restarting.', true);
       await Promise.all([...wss.clients].map(ws => new Promise(r => { ws.once('close', r); ws.terminate(); })));
       wss.close();
     },

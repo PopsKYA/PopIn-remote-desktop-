@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
@@ -110,10 +111,14 @@ sealed class Config {
     public void Save() {
         var s = Json.Write(new { server = Server, name = Name, ticketKey = TicketKey, pcId = PcId, key = Convert.ToBase64String(Key), salt = Convert.ToBase64String(Salt), pw = Convert.ToBase64String(PasswordKey) });
         var tmp = PathOf + ".new";
-        File.WriteAllBytes(tmp, ProtectedData.Protect(Encoding.UTF8.GetBytes(s), null, DataProtectionScope.LocalMachine));
-        if (File.Exists(PathOf)) File.Delete(PathOf);
-        File.Move(tmp, PathOf);
+        var b = ProtectedData.Protect(Encoding.UTF8.GetBytes(s), null, DataProtectionScope.LocalMachine);
+        using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough)) f.Write(b, 0, b.Length);
+        // In one step, so a power cut leaves the old settings or the new ones, never none: without them this PC cannot be reached again.
+        for (int i = 0; !MoveFileEx(tmp, PathOf, 1 | 8); i++) { // a virus scanner may hold either file for a moment
+            var why = new System.ComponentModel.Win32Exception().Message; if (i == 40) throw new IOException("The settings could not be saved. " + why); System.Threading.Thread.Sleep(50);
+        }
     }
+    [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool MoveFileEx(string from, string to, int flags); // 1: replace, 8: only return once it is on the disk
 }
 
 static class Server {
@@ -140,11 +145,12 @@ static class Server {
             }
         }
     }
-    /// <summary>Signs this PC in with the user login the admin created, and returns its settings.</summary>
-    public static Config Enroll(string server, string username, string password, string pcName, string accessPassword) {
+    /// <summary>Signs this PC in with the user login the admin created, and returns its settings. now is what it had before, if anything: its key tells the server which PC this is, and a name nobody changed here stays what the admin made it.</summary>
+    public static Config Enroll(string server, string username, string password, string pcName, string accessPassword, Config now) {
         var key = Keys.New(CngAlgorithm.ECDsaP256);
-        var r = Post(server + "/api/pc/enroll", new { username = username, password = password, name = pcName, publicKey = Keys.Spki(key) });
+        var r = Post(server + "/api/pc/enroll", new { username = username, password = password, name = pcName, publicKey = Keys.Spki(key), oldKey = now == null ? "" : OldKey(now), keepName = now != null && now.Name == pcName });
         var salt = Keys.Random(16);
-        return new Config { Server = server, Name = pcName, PcId = (int)r.Num("pcId"), TicketKey = r.Str("ticketKey"), Key = Keys.ExportPrivate(key), Salt = salt, PasswordKey = Keys.FromPassword(accessPassword, salt) };
+        return new Config { Server = server, Name = r.Str("name"), PcId = (int)r.Num("pcId"), TicketKey = r.Str("ticketKey"), Key = Keys.ExportPrivate(key), Salt = salt, PasswordKey = Keys.FromPassword(accessPassword, salt) };
     }
+    static string OldKey(Config c) { using (var k = Keys.ImportPrivate(c.Key)) return Keys.Spki(k); }
 }

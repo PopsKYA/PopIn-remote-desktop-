@@ -10,7 +10,7 @@ sealed class UserSetup : SetupForm {
     const string Id = "MyPCsUser", Name_ = "My PCs User", Policy = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", Own = @"SOFTWARE\My PCs User";
     const string Exe = "MyPCsUser.exe";
 
-    UserSetup() : base("Install PopIn User", "Lets your admin see and control this PC, including when nobody is signed in. A tray icon always shows it is installed, and a banner appears while an admin is connected. This PC cannot see or control anyone.", 640, Install.Version) {
+    UserSetup() : base("Install PopIn User", "Lets your admin see and control this PC, including when nobody is signed in. A tray icon always shows it is installed, and says when an admin is connected. This PC cannot see or control anyone.", 640, Install.Version) {
         var old = Place.Where(Id, Name_); var now = old == null ? null : Current(); // an update starts from what is set now
         var keep = now == null ? null : Check("Keep the current login and access password (installed as " + now.Name + ")");
         var server = Field("Server address (on the admin page, under Users)", now == null ? "" : now.Server, half: true); var name = Field("Name for this PC", now == null ? Environment.MachineName : now.Name, half: true);
@@ -29,7 +29,7 @@ sealed class UserSetup : SetupForm {
             if (n.Length > 40) throw new Exception("Use 40 characters or fewer for this PC's name.");
             if (access.Length < 10) throw new Exception("The access password needs 10 characters or more.");
             if (access != b.Text) throw new Exception("The two access passwords do not match.");
-            return step => "Installed. \"" + n + "\" now shows on the admin page." + Put(dir, awake, () => Server.Enroll(address, u, p, n, access), step) + TurnOn(wakes);
+            return step => { var left = Put(dir, awake, () => { var c = Server.Enroll(address, u, p, n, access, now); n = c.Name; return c; }, step); return "Installed. \"" + n + "\" now shows on the admin page." + left + TurnOn(wakes); };
         });
     }
     /// <summary>The settings of the installed copy, or null when they cannot be read or were not put there by us.</summary>

@@ -10,7 +10,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 static class Install {
-    public const string Version = "1.2.4";
+    public const string Version = "1.2.10";
     /// <summary>The name people see. Folders, services and registry keys keep the first name, My PCs, because updates and logins depend on them.</summary>
     public static string Shown(string name) { return name.Replace("My PCs", "PopIn"); }
     // Where things go. Tests point these somewhere harmless.

@@ -107,7 +107,8 @@ export function createApp({ dbPath, origin = '', now = Date.now, trustProxy = fa
   };
 
   const pub = {
-    'POST /api/challenge': () => {
+    'POST /api/challenge': ({ ip }) => {
+      attempt(`ask:${visitor(ip)}`, 200); // or one stranger could use up all of them, and nobody could sign in
       if (nonces.size > 5000) for (const [k, e] of nonces) if (e <= now()) nonces.delete(k);
       if (nonces.size > 20_000) refuse(429, 'The server is busy. Try again in a minute.');
       const nonce = newToken(); nonces.set(nonce, now() + 2 * MIN);
@@ -169,12 +170,15 @@ export function createApp({ dbPath, origin = '', now = Date.now, trustProxy = fa
       if (!good || !u) refuse(401, 'Wrong username or password.');
       if (u.role !== 'user') refuse(403, 'Use a user login here, not an admin login.');
       done.forEach(f => f());
-      const old = db.get('SELECT id FROM pcs WHERE user_id = ? AND name = ? COLLATE NOCASE', u.id, name);
-      let pcId = old?.id;
-      if (old) { db.run('UPDATE pcs SET public_key = ? WHERE id = ?', body.publicKey, pcId); hub.drop(pcId); }
-      else pcId = Number(db.run('INSERT INTO pcs (user_id, name, house, public_key) VALUES (?,?,?,?)', u.id, name, u.house || u.username, body.publicKey).lastInsertRowid);
+      // A PC that was here before is known by its old key, so renaming it never adds a second one. A fresh install has only its name.
+      const same = typeof body.oldKey === 'string' ? db.get('SELECT id, name FROM pcs WHERE user_id = ? AND public_key = ?', u.id, body.oldKey) : null, wanted = same && body.keepName === true ? same.name : name;
+      const named = db.get('SELECT id, name FROM pcs WHERE user_id = ? AND name = ? COLLATE NOCASE', u.id, wanted);
+      if (named && named.id !== same?.id && (same || hub.isOnline(named.id))) refuse(409, `There is already a PC called ${named.name} with this login. Choose another name, or remove that one on the admin page first.`);
+      const shown = same ? wanted : named?.name ?? name; let pcId = (same ?? named)?.id;
+      if (pcId) { db.run('UPDATE pcs SET public_key = ?, name = ? WHERE id = ?', body.publicKey, shown, pcId); hub.drop(pcId); }
+      else pcId = Number(db.run('INSERT INTO pcs (user_id, name, house, public_key) VALUES (?,?,?,?)', u.id, shown, u.house || u.username, body.publicKey).lastInsertRowid);
       hub.enforce();
-      return { pcId, name, ticketKey: hub.ticketKey };
+      return { pcId, name: shown, ticketKey: hub.ticketKey };
     },
   };
   const verifyKeyShape = k => typeof k === 'string' && k.length < 200 && Buffer.from(k, 'base64').length === 91;

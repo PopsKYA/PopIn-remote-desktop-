@@ -33,25 +33,28 @@ test('slow finger movement is precise, fast movement goes far, and the slider sc
   assert.equal(pointerGain(1, 2), 2 * pointerGain(1, 1));
 });
 test('damaged saved settings go back to normal', () => {
-  const normal = { mode: 'pad', speed: 1, hx: 1, hy: 1 };
+  const normal = { speed: 1, hx: 1, hy: 1 };
   for (const bad of [undefined, null, 7, [], 'x', { mode: 'zzz', speed: 'fast', hx: null, hy: NaN }]) assert.deepEqual(cleanPrefs(bad), normal);
-  assert.deepEqual(cleanPrefs({ mode: 'tap', speed: 99, hx: -4, hy: 0.3 }), { mode: 'tap', speed: 3, hx: 0, hy: 0.3 });
+  assert.deepEqual(cleanPrefs({ mode: 'tap', speed: 99, hx: -4, hy: 0.3 }), { speed: 3, hx: 0, hy: 0.3 });
 });
-test('trackpad: a double tap is exactly two clicks where the arrow is', t => {
-  const p = phone(t); p.tap(100, 600); assert.deepEqual(p.read(), CLICK);
-  p.tap(180, 640); assert.deepEqual(p.read(), CLICK); assert.deepEqual(p.v.at, { x: 0.5, y: 0.5 });
+test('a tap clicks where you tap, and black bars do nothing', t => {
+  const p = phone(t); p.tap(100, 400); assert.deepEqual(p.read(), CLICK); assert.equal(p.v.at.x, 0.25);
+  p.tap(300, 400); assert.deepEqual(p.read(), CLICK, 'a second tap somewhere else is its own click'); assert.equal(p.v.at.x, 0.75);
+  p.tap(200, 60); assert.deepEqual(p.read(), []);
 });
-test('trackpad: a shaky finger still taps, and sliding only moves the arrow', async t => {
-  const p = phone(t); p.down([100, 600]); for (let i = 0; i < 20; i++) p.move([100 + i % 2 * 3, 600]); p.up(); assert.deepEqual(p.read(), CLICK);
-  await wait(320); p.down([100, 600]); p.move([140, 600]); await wait(30); p.up(); assert.deepEqual(p.read(), ['move']); assert.ok(p.v.at.x > 0.5);
+test('a double tap is exactly two clicks on one spot', t => {
+  const p = phone(t); p.tap(100, 400); const at = p.v.at; p.read(); p.tap(108, 406); assert.deepEqual(p.read(), CLICK); assert.deepEqual(p.v.at, at);
+});
+test('sliding moves the arrow without clicking, and a tap right after it clicks where you tap', async t => {
+  const p = phone(t); p.down([100, 600]); p.move([140, 600]); await wait(30); p.up(); assert.deepEqual(p.read(), ['move']); assert.ok(p.v.at.x > 0.5);
+  p.tap(100, 400); assert.deepEqual(p.read(), CLICK); assert.equal(p.v.at.x, 0.25);
   for (let i = 0; i < 9; i++) { p.down([10, 600]); p.move([390, 600]); p.up(); } assert.equal(p.v.at.x, 1 - 1 / 1600, 'stops on the last pixel of this monitor');
 });
-test('trackpad: small careful moves steer the arrow and never click', async t => {
-  const p = phone(t); p.down([100, 600]); for (let i = 1; i <= 7; i++) { p.move([100 + i, 600]); await wait(20); } await wait(620); p.up();
-  assert.ok(!p.read().some(x => /down|up/.test(x)), 'no click and no right-click'); assert.ok(p.v.at.x > 0.5);
+test('a shaky finger still taps, also right after sliding', async t => {
+  const p = phone(t); for (let n = 0; n < 2; n++) { p.down([100, 400]); for (let i = 0; i < 20; i++) p.move([100 + i % 2 * 7, 400]); p.up(); assert.deepEqual(p.read(), CLICK); assert.equal(p.v.at.x, 0.25); await wait(320); p.down([100, 600]); p.move([140, 600]); await wait(30); p.up(); p.read(); }
 });
 test('switching to another app lets go of a drag', async t => {
-  const p = phone(t); p.tap(100, 600); p.down([100, 600]); p.move([140, 600]); p.read(); p.hide(); assert.deepEqual(p.read(), ['up']);
+  const p = phone(t); p.tap(100, 400); p.down([100, 400]); p.move([140, 400]); p.read(); p.hide(); assert.deepEqual(p.read(), ['up']);
   p.move([180, 600]); p.up(); assert.deepEqual(p.read(), [], 'the finger that was down does nothing more');
 });
 test('touching before the first picture does nothing', async t => {
@@ -61,10 +64,16 @@ test('touching before the first picture does nothing', async t => {
 });
 test('the buttons go when a session ends, and a late message cannot bring them back', async t => {
   globalThis.document = Object.assign(new EventTarget(), { body: { classList: { remove() {} } } }); const shown = []; let opened = 0;
-  const v = Object.assign(Object.create(RemoteView.prototype), { gone: new AbortController(), el: (tag, props, text) => text, show: x => shown.push(x), open() { opened++; } }), ok = new TextEncoder().encode('\x02{"t":"ok","monitors":1}');
+  const v = Object.assign(Object.create(RemoteView.prototype), { gone: new AbortController(), ch: {}, el: (tag, props, text) => text, show: x => shown.push(x), open() { opened++; } }), ok = new TextEncoder().encode('\x02{"t":"ok","monitors":1}');
   await v.handle(ok); assert.equal(opened, 1, 'opens while connected');
   v.close(); assert.deepEqual(shown, ['Disconnected.'], 'the page is replaced at once');
   await v.handle(ok); v.askPassword(); assert.equal(opened, 1); assert.equal(shown.length, 1);
+});
+test('in the Android app a file is handed over in pieces, and a full phone is reported', async t => {
+  const asked = [], app = globalThis.PopInApp = { open: n => { asked.push(n); return true; }, write: s => { asked.push(Buffer.from(s, 'base64').toString()); return !app.full; }, close: () => { asked.push('closed'); return true; } }; t.after(() => { delete globalThis.PopInApp; });
+  const v = Object.create(RemoteView.prototype), g = { name: 'a.txt', parts: [new Blob(['one ']), new Blob(['two'])] };
+  assert.equal(await v.save(g), true); assert.deepEqual(asked.splice(0), ['a.txt', 'one ', 'two', 'closed']);
+  app.full = true; assert.equal(await v.save(g), false); assert.deepEqual(asked, ['a.txt', 'one '], 'it stops at once');
 });
 test('typing sends whole characters', () => {
   assert.deepEqual(typed('  hi👍', '  hi'), { back: 1, text: '' });
@@ -78,39 +87,33 @@ test('a PC that never answers is given up on', async t => {
   connect(); await wait(80); assert.match(said[0], /^Desk did not answer/); assert.equal(left, 1);
   connect().answered(); await wait(80); assert.equal(left, 1, 'an answer calls it off');
 });
-for (const mode of ['pad', 'tap']) {
-  test(`${mode}: holding is one right-click and nothing else`, async t => {
-    const p = phone(t, { mode }); p.down([200, 400]); await wait(650); assert.deepEqual(p.read(), ['move', '2 down', '2 up']);
-    p.up(); assert.deepEqual(p.read(), []);
-  });
-  test(`${mode}: tap then slide drags, and a second finger lets go`, t => {
-    const p = phone(t, { mode }); p.tap(200, 400); p.read();
-    p.down([200, 400]); p.move([240, 420]); assert.deepEqual(p.read(), ['move', '0 down']); p.up(); assert.deepEqual(p.read(), ['move', '0 up']);
-    p.tap(200, 400); p.read(); p.down([200, 400]); p.move([240, 420]); p.down([240, 420], [300, 500]); assert.equal(p.read().at(-1), '0 up');
-    p.up([240, 420]); p.move([260, 420]); p.up(); assert.deepEqual(p.read(), []);
-  });
-  test(`${mode}: scrolling with two fingers right after a tap is not a double-click`, t => {
-    const p = phone(t, { mode }); p.tap(150, 400); assert.deepEqual(p.read(), CLICK);
-    p.down([150, 400]); p.down([150, 400], [220, 400]); p.move([150, 430], [220, 430]); p.up([150, 430]); p.up(); assert.deepEqual(p.read(), ['move', 'w']);
-  });
-  test(`${mode}: two fingers scroll or zoom, and never click`, t => {
-    const p = phone(t, { mode }); p.down([150, 400], [220, 400]); p.move([150, 430], [220, 430]); p.move([150, 440], [220, 440]); p.up(); assert.deepEqual(p.read(), ['move', 'w', 'w']);
-    p.down([180, 400], [220, 400]); p.move([100, 400], [300, 400]); p.up(); assert.equal(p.v.zoom, 5); assert.ok(!p.read().some(m => /down|w/.test(m)));
-  });
-}
-test('trackpad: the arrow stays in view when zoomed in', t => {
+test('holding and letting go is one right-click', async t => {
+  const p = phone(t); p.down([200, 400]); await wait(650); assert.ok(!p.read().some(m => /down|up/.test(m)), 'nothing yet: it may still become a drag');
+  p.up(); assert.deepEqual(p.read(), ['move', '2 down', '2 up']);
+});
+test('holding and then sliding drags, and never right-clicks', async t => {
+  const p = phone(t); p.down([200, 400]); await wait(650); p.move([240, 420]); p.move([250, 430]); await wait(30); p.up();
+  const got = p.read(); assert.deepEqual(got.filter(m => m !== 'move'), ['0 down', '0 up']); assert.equal(got[0], 'move', 'the arrow is in place first'); assert.ok(p.v.at.x > 0.5);
+  assert.ok(Math.abs(p.v.at.x - 250 / 400) < 0.01, 'what is dragged stays under the finger');
+});
+test('tap then slide drags too, and a second finger lets go', t => {
+  const p = phone(t); p.tap(200, 400); p.read();
+  p.down([200, 400]); p.move([240, 420]); assert.deepEqual(p.read(), ['move', '0 down']); p.up(); assert.deepEqual(p.read(), ['move', '0 up']);
+  p.tap(200, 400); p.read(); p.down([200, 400]); p.move([240, 420]); p.down([240, 420], [300, 500]); assert.equal(p.read().at(-1), '0 up');
+  p.up([240, 420]); p.move([260, 420]); p.up(); assert.deepEqual(p.read(), []);
+});
+test('scrolling with two fingers right after a tap is not a double-click', t => {
+  const p = phone(t); p.tap(150, 400); assert.deepEqual(p.read(), CLICK);
+  p.down([150, 400]); p.down([150, 400], [220, 400]); p.move([150, 430], [220, 430]); p.up([150, 430]); p.up(); assert.deepEqual(p.read(), ['move', 'w']);
+});
+test('two fingers scroll or zoom, and never click', t => {
+  const p = phone(t); p.down([150, 400], [220, 400]); p.move([150, 430], [220, 430]); p.move([150, 440], [220, 440]); p.up(); assert.deepEqual(p.read(), ['move', 'w', 'w']);
+  p.down([180, 400], [220, 400]); p.move([100, 400], [300, 400]); p.up(); assert.equal(p.v.zoom, 5); assert.ok(!p.read().some(m => /down|w/.test(m)));
+});
+test('the arrow stays in view when zoomed in', t => {
   const p = phone(t); p.v.at = { x: 0.05, y: 0.05 }; p.down([280, 420], [320, 420]); p.move([200, 420], [400, 420]); p.up();
   const seen = () => { const a = p.v.arrow.getBoundingClientRect(); return a.x >= -1 && a.x <= 400 && a.y >= -1 && a.y <= 800; }; assert.ok(seen());
   for (const [x, y] of [[390, 600], [390, 600], [200, 790], [10, 600], [10, 600], [200, 410]]) { p.down([200, 600]); p.move([x, y]); p.up(); assert.ok(seen()); }
-});
-test('tap mode: the PC clicks the spot that was tapped, and black bars do nothing', t => {
-  const p = phone(t, { mode: 'tap' }); p.tap(100, 400); assert.deepEqual(p.read(), CLICK); assert.equal(p.v.at.x, 0.25);
-  p.tap(300, 400); assert.deepEqual(p.read(), CLICK, 'a second tap somewhere else is its own click'); assert.equal(p.v.at.x, 0.75);
-  p.tap(200, 60); assert.deepEqual(p.read(), []);
-});
-test('tap mode: sliding scrolls, or moves the view when zoomed in', t => {
-  const p = phone(t, { mode: 'tap' }); p.down([200, 400]); p.move([200, 430]); p.move([200, 460]); p.up(); assert.deepEqual(p.read(), ['move', 'w', 'w']);
-  p.v.zoom = 4; p.v.fit(); const was = p.v.panX; p.down([200, 400]); p.move([150, 400]); p.up(); assert.deepEqual(p.read(), []); assert.equal(p.v.panX, was - 50);
 });
 test('page and PC agree on the encryption, and input arrives in order', async t => {
   const app = createApp({ dbPath: ':memory:', wakeSend: async () => ({ sent: 0 }) }); await new Promise(r => app.http.listen(0, '127.0.0.1', r)); t.after(() => app.close());

@@ -100,4 +100,4 @@ Lost admin login online: open the service's Shell in Render and run `node src/ma
 
 ## Build
 
-`powershell -ExecutionPolicy Bypass -File windows\build.ps1` builds both installers; add `-Out FOLDER` to put them somewhere else. `npm test` in `server` tests the server. `powershell -ExecutionPolicy Bypass -File windows\test\run.ps1` tests installing and removing, in a made-up PC that cannot reach the real program.
+`powershell -ExecutionPolicy Bypass -File windows\build.ps1` builds both installers; add `-Out FOLDER` to put them somewhere else. `npm test` in `server` tests the server and, on Windows, the real programs. `powershell -ExecutionPolicy Bypass -File windows\test\run.ps1` tests installing and removing, in a made-up PC that cannot reach the real program.

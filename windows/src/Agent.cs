@@ -59,12 +59,12 @@ sealed class Agent {
             case "challenge": using (var k = Keys.ImportPrivate(config.Key)) SendText(new { type = "auth", pcId = config.PcId, signature = Keys.Sign(k, "mypcs-pc:" + m.Str("nonce")) }); asked = true; break;
             case "ready": asked = false; link = "online"; Tell(); if (m.Flag("wake")) try { SendText(Wake.Report()); } catch (Exception e) { Trace.WriteLine(e.Message); } break;
             case "wake": Wake.Ask(m); break; // turns on another PC in this house: card addresses only, and nothing is answered
-            case "session": EndSession(session); try { session = new Session(this, config, id, m.Str("ticket")); } catch (Exception e) { Trace.WriteLine(e.Message); SendText(new { type = "end", sessionId = id }); } break;
+            case "session": EndSession(session); try { session = new Session(this, config, id, m.Str("ticket")); } catch (Exception e) { Trace.WriteLine(e.Message); SendText(new { type = "end", sessionId = id, why = e is TimeoutException ? "clock" : "" }); } break;
             case "signal": { var s = session; object data; if (s != null && s.Id == id && m.TryGetValue("data", out data)) try { s.Hello(data as Dictionary<string, object>); } catch (Exception e) { Trace.WriteLine(e.Message); Finish(s); } break; }
             case "end": { var s = session; if (s != null && s.Id == id) EndSession(s); break; }
         }
     }
-    public void Finish(Session s) { if (!EndSession(s)) return; try { SendText(new { type = "end", sessionId = s.Id }); } catch { } }
+    public void Finish(Session s, string why = "") { if (!EndSession(s)) return; try { SendText(new { type = "end", sessionId = s.Id, why = why }); } catch { } }
     bool EndSession(Session s) { if (s == null || Interlocked.CompareExchange(ref session, null, s) != s) return false; s.Dispose(); Tell(); return true; }
 
     public void SendText(object o) { lock (sendLock) socket.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(Json.Write(o))), WebSocketMessageType.Text, true, CancellationToken.None).Wait(); }
@@ -80,7 +80,10 @@ sealed class Session : IDisposable {
     public readonly string Id;
     public readonly string Admin; public volatile bool InUse; // someone is controlling this PC
     readonly Agent agent; readonly Config config; readonly string deviceKey;
-    SecureLink link; string transcript; bool allowed; volatile bool closed, stopping; OwnBanner banner;
+    /// <summary>How long a session stays open with nothing happening. Input and file transfers count, pictures do not. Tests make it short.</summary>
+    public static int Idle = 20 * 60 * 1000; int used = Environment.TickCount;
+    static readonly HashSet<string> NotUse = new HashSet<string> { "ack", "up", "cursor", "monitor" };
+    SecureLink link; string transcript; bool allowed; volatile bool closed, stopping;
     Control control; Files files; ScreenReader screen; int inFlight; readonly AutoResetEvent wake = new AutoResetEvent(false);
 
     public Session(Agent a, Config c, string id, string ticket) {
@@ -90,7 +93,7 @@ sealed class Session : IDisposable {
         var t = Json.Read(Encoding.UTF8.GetString(Url64(parts[0])));
         // Five spare minutes, because house PC clocks drift. The session id already makes each ticket single-use.
         var now = (DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds;
-        if (t.Str("sessionId") != id || (int)t.Num("pcId") != c.PcId || t.Str("role") != "admin" || t.Num("exp") + 300000 < now) throw new CryptographicException("Ticket not valid for this session");
+        if (t.Str("sessionId") != id || (int)t.Num("pcId") != c.PcId || t.Str("role") != "admin") throw new CryptographicException("Ticket not valid for this session"); if (t.Num("exp") + 300000 < now) throw new TimeoutException("Ticket too old, or this PC's clock is ahead");
         Admin = Ui.Line(t.Str("username"), 32); deviceKey = t.Str("deviceKey");
     }
     static byte[] Url64(string s) { s = s.Replace('-', '+').Replace('_', '/'); return Convert.FromBase64String(s.PadRight((s.Length + 3) / 4 * 4, '=')); }
@@ -112,10 +115,11 @@ sealed class Session : IDisposable {
     public void Receive(byte[] sealedMessage) {
         if (stopping) return; if (link == null) throw new CryptographicException("Data before greeting");
         var b = link.Open(sealedMessage);
-        if (b.Length > 0 && b[0] == 3 && allowed) { files.Piece(b); return; }
+        if (b.Length > 0 && b[0] == 3 && allowed) { used = Environment.TickCount; files.Piece(b); return; }
         if (b.Length < 3 || b[0] != 2) throw new CryptographicException("Unexpected data");
         var m = Json.Read(Encoding.UTF8.GetString(b, 1, b.Length - 1)); var t = m.Str("t");
         if (!allowed) { if (t != "auth") throw new CryptographicException("Not signed in to this PC"); SignIn(m.Str("proof")); return; }
+        if (!NotUse.Contains(t)) used = Environment.TickCount;
         switch (t) {
             case "ack": Interlocked.Decrement(ref inFlight); wake.Set(); return;
             case "monitor": screen.Monitor = (int)Math.Max(0, m.Num("i")); screen.Refresh(); return;
@@ -138,9 +142,9 @@ sealed class Session : IDisposable {
         var ok = locked == null && Keys.Same(given, Keys.Hmac(config.PasswordKey, "mypcs-auth|" + transcript));
         if (locked == null) agent.Tried(ok);
         if (!ok) { Say(new { t = "bad", message = locked ?? "Wrong access password for this PC." }); return; }
-        // Whoever is at this PC must be able to see it: first the banner and the status for the tray icon, then control.
-        banner = new OwnBanner("Remote session active: " + Admin); InUse = true;
-        if (!agent.Tell(4000) || !banner.Up(8000)) { Stop("bad", "That PC could not show that it is being controlled, so it was not opened. Try again in a minute. If it keeps happening, restart that PC."); return; }
+        // Whoever is at this PC must be able to see it: first the status that the tray icon shows, then control.
+        InUse = true; used = Environment.TickCount;
+        if (!agent.Tell(4000)) { Stop("bad", "That PC could not show that it is being controlled, so it was not opened. Try again in a minute. If it keeps happening, restart that PC."); return; }
         control = new Control(); files = new Files(Say, Send); screen = new ScreenReader(); allowed = true;
         new Thread(StaySeen) { IsBackground = true, Name = "seen" }.Start();
         Say(new { t = "ok", monitors = ScreenReader.Monitors().Count });
@@ -148,19 +152,19 @@ sealed class Session : IDisposable {
         new Thread(Stream) { IsBackground = true, Name = "screen" }.Start();
 #endif
     }
-    /// <summary>Ends the session when the banner or the status file has not been right for about 4 seconds.</summary>
+    /// <summary>Ends the session when the status that the tray icon shows has not been right for about 4 seconds, or nothing has happened for a long time.</summary>
     void StaySeen() {
-        for (int file = 0, shown = 0; !closed && !stopping; Thread.Sleep(500)) {
-            file = StatusFile.Checked() ? 0 : file + 1; shown = banner.Checked() ? 0 : shown + 1;
-            if (file >= 8 || shown >= 8) Stop("note", "Disconnected: that PC could no longer show that it is being controlled.");
+        for (int file = 0; !closed && !stopping; Thread.Sleep(500)) {
+            file = StatusFile.Checked() ? 0 : file + 1;
+            if (file >= 8) Stop("note", "Disconnected: that PC could no longer show that it is being controlled."); else if (unchecked((uint)(Environment.TickCount - used)) > Idle) Stop("note", "Disconnected after 20 minutes without use.", "idle");
         }
     }
     /// <summary>Stops everything at once, then leaves the admin a moment to read why before the session closes.</summary>
-    void Stop(string kind, string why) {
+    void Stop(string kind, string why, string code = "") {
         stopping = true; InUse = false; wake.Set(); Halt(); agent.Tell(); try { Say(new { t = kind, message = why }); } catch { }
-        Task.Delay(kind == "bad" ? 10000 : 3000).ContinueWith(t => agent.Finish(this));
+        Task.Delay(kind == "bad" ? 10000 : 3000).ContinueWith(t => agent.Finish(this, code));
     }
-    void Halt() { if (control != null) control.Dispose(); if (files != null) files.Dispose(); if (banner != null) banner.Dispose(); }
+    void Halt() { if (control != null) control.Dispose(); if (files != null) files.Dispose(); }
 
     void Stream() {
         try {
