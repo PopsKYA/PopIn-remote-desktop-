@@ -260,7 +260,13 @@ static class Tests {
         var r = RemoveUser(); File.Delete(r.Gone); r = RemoveAdmin(); File.Delete(r.Gone); Equal("everything is exactly as before", before, Snapshot());
     }
     static void Leaving() {
-        var before = Snapshot(); PutAdmin(ProgramAdmin); PutUser(ProgramUser); string m;
+        var before = Snapshot(); string m;
+        // The two files to double-click, one for each program. Each starts only its own program's uninstaller, which asks before it removes anything.
+        var begun = new List<string>(); var told = new List<string>(); global::Uninstall.Machine = Install.Machine; global::Uninstall.Start = begun.Add; global::Uninstall.Tell = told.Add;
+        global::Uninstall.Go(0); Is("PopIn Admin Uninstall on a PC without PopIn says so, and starts nothing", begun.Count == 0 && told.Count == 1 && told[0] == "PopIn Admin is not installed on this PC.", string.Join(" | ", told));
+        PutAdmin(ProgramAdmin); told.Clear(); global::Uninstall.Go(1); Is("PopIn User Uninstall on a PC with only PopIn Admin leaves that alone and points to the other file", begun.Count == 0 && told.Count == 1 && told[0].StartsWith("PopIn User is not installed on this PC.") && told[0].Contains("PopIn Admin Uninstall"), string.Join(" | ", told));
+        PutUser(ProgramUser); told.Clear(); global::Uninstall.Go(0); global::Uninstall.Go(1);
+        Is("with both installed, each file starts only its own uninstaller", told.Count == 0 && begun.SequenceEqual(new[] { Path.Combine(ProgramAdmin, "uninstall.exe"), Path.Combine(ProgramUser, "uninstall.exe") }, StringComparer.OrdinalIgnoreCase), string.Join(" | ", begun.Concat(told)));
         // The uninstaller's own file.
         var r = RemoveUser(); PutUser(ProgramUser); File.Delete(r.Gone); Is("installed again before the restart: nothing of it is lost at the restart", File.Exists(Path.Combine(ProgramUser, "uninstall.exe")) && File.Exists(Path.Combine(ProgramUser, "MyPCsUser.exe")));
         using (File.Open(Path.Combine(ProgramUser, "uninstall.exe"), FileMode.Open, FileAccess.Read, FileShare.Read)) r = RemoveUser(); Is("an uninstaller held by another program is reported, and the entry stays", r.Left.Count == 1 && r.Gone == null && Place.Where("MyPCsUser", "My PCs User") == ProgramUser && File.Exists(Path.Combine(ProgramUser, "uninstall.exe")), Left(r));

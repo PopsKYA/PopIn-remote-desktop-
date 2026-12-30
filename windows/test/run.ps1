@@ -7,7 +7,7 @@ try {
     & $csc /nologo /warn:4 "/out:$Work\standin.exe" "$PSScriptRoot\StandIn.cs"; if ($LASTEXITCODE) { throw 'StandIn.cs did not build' }
     $zip = [System.IO.Compression.ZipFile]::Open("$Work\server.zip", 'Create')
     foreach ($n in 'node.exe', 'src/main.js', 'web/page.html', 'node_modules/ws/index.js', 'package.json') { [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, "$Work\standin.exe", $n) }; $zip.Dispose()
-    $code = 'Common.cs', 'SetupCommon.cs', 'Cleanup.cs', 'InstallFolder.cs', 'Tailscale.cs', 'Wake.cs', 'AdminSetup.cs', 'UserSetup.cs', 'Native.cs', 'Files.cs' | ForEach-Object { "$src\$_" }
+    $code = 'Common.cs', 'SetupCommon.cs', 'Cleanup.cs', 'InstallFolder.cs', 'Tailscale.cs', 'Wake.cs', 'AdminSetup.cs', 'UserSetup.cs', 'Native.cs', 'Files.cs', 'Uninstall.cs' | ForEach-Object { "$src\$_" }
     $inside = @("/resource:$Work\server.zip,server.zip") + ('host.exe', 'online.exe', 'app.exe', 'agent.exe' | ForEach-Object { "/resource:$Work\standin.exe,$_" })
     & $csc /nologo /warn:4 /platform:x64 /define:TEST /main:Tests "/out:$Work\tests.exe" '/r:System.Core.dll,System.Drawing.dll,System.Windows.Forms.dll,System.Web.Extensions.dll,System.Security.dll,System.Net.Http.dll,System.IO.Compression.dll,System.IO.Compression.FileSystem.dll' $inside $code "$PSScriptRoot\Tests.cs"; if ($LASTEXITCODE) { throw 'Tests.cs did not build' }
     $runs = foreach ($p in $Parts) {

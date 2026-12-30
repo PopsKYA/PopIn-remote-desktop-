@@ -1,9 +1,9 @@
-# Builds both installers with the C# compiler that comes with Windows. Nothing is downloaded or installed.
-param([switch]$Quick, [string]$Out) # -Quick skips repacking the server when nothing in it changed. -Out puts the installers somewhere else, for testing
+# Builds both installers and both uninstallers with the C# compiler that comes with Windows, into the Admin and User folders. Nothing is downloaded or installed.
+param([switch]$Quick, [string]$Out) # -Quick skips repacking the server when nothing in it changed. -Out makes the Admin and User folders somewhere else, for testing
 $ErrorActionPreference = 'Stop'
-$here = $PSScriptRoot; $src = "$here\src"; $tmp = if ($Out) { "$Out\build" } else { "$here\build" }; if (-not $Out) { $Out = "$here\..\installers" }; $server = "$here\..\server"
+$here = $PSScriptRoot; $src = "$here\src"; $tmp = if ($Out) { "$Out\build" } else { "$here\build" }; if (-not $Out) { $Out = "$here\.." }; $server = "$here\..\server"
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-New-Item -ItemType Directory -Force $tmp, $out | Out-Null
+New-Item -ItemType Directory -Force $tmp, "$out\Admin", "$out\User" | Out-Null
 Add-Type -AssemblyName System.Drawing, System.IO.Compression, System.IO.Compression.FileSystem
 
 $icons = "$here\..\icons" # made by icons\make.ps1
@@ -28,7 +28,8 @@ Build-Exe "$tmp\agent.exe" @('Common.cs', 'Native.cs', 'Screen.cs', 'Control.cs'
 Build-Exe "$tmp\host.exe" @('AdminHost.cs') @()
 Build-Exe "$tmp\app.exe" @('StatusUi.cs', 'AdminApp.cs') (@("/win32manifest:$src\app.manifest") + $tray)
 Build-Exe "$tmp\online.exe" @('SetupCommon.cs', 'Tailscale.cs', 'StatusUi.cs', 'OnlineSetup.cs') @("/win32manifest:$src\admin.manifest")
-Build-Exe "$out\PopIn User Setup.exe" @('Common.cs', 'SetupCommon.cs', 'Cleanup.cs', 'InstallFolder.cs', 'Wake.cs', 'UserSetup.cs') @("/win32manifest:$src\admin.manifest", "/resource:$tmp\agent.exe,agent.exe")
-Build-Exe "$out\PopIn Admin Setup.exe" @('SetupCommon.cs', 'Cleanup.cs', 'InstallFolder.cs', 'Tailscale.cs', 'AdminSetup.cs') @("/win32manifest:$src\admin.manifest", "/resource:$tmp\server.zip,server.zip", "/resource:$tmp\host.exe,host.exe", "/resource:$tmp\online.exe,online.exe", "/resource:$tmp\app.exe,app.exe")
-Build-Exe "$out\PopIn Uninstall.exe" @('Uninstall.cs') @("/win32manifest:$src\app.manifest")
-Get-ChildItem $out | Select-Object Name, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 1) } }
+Build-Exe "$out\User\PopIn User Setup.exe" @('Common.cs', 'SetupCommon.cs', 'Cleanup.cs', 'InstallFolder.cs', 'Wake.cs', 'UserSetup.cs') @("/win32manifest:$src\admin.manifest", "/resource:$tmp\agent.exe,agent.exe")
+Build-Exe "$out\Admin\PopIn Admin Setup.exe" @('SetupCommon.cs', 'Cleanup.cs', 'InstallFolder.cs', 'Tailscale.cs', 'AdminSetup.cs') @("/win32manifest:$src\admin.manifest", "/resource:$tmp\server.zip,server.zip", "/resource:$tmp\host.exe,host.exe", "/resource:$tmp\online.exe,online.exe", "/resource:$tmp\app.exe,app.exe")
+Build-Exe "$out\Admin\PopIn Admin Uninstall.exe" @('Uninstall.cs') @("/win32manifest:$src\app.manifest", '/define:ADMIN') # the same code twice: one file for each program
+Build-Exe "$out\User\PopIn User Uninstall.exe" @('Uninstall.cs') @("/win32manifest:$src\app.manifest")
+Get-ChildItem "$out\Admin", "$out\User" | Select-Object Name, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 1) } }
